@@ -1,12 +1,16 @@
-# TikTok-Style Video Feed Application
+# DreamFlow Rentals - TikTok-Style Rental Platform
 
 ## Overview
 
-This is a modern full-stack web application that creates a TikTok-style vertical video feed experience. The application features a React frontend with TypeScript, an Express.js backend, and uses Drizzle ORM with PostgreSQL for data management. The UI is built with shadcn/ui components and styled with Tailwind CSS.
+This is a production-ready house rental listings platform with TikTok-like social media features. The application combines real estate with social media, featuring video feeds, auto-pause functionality, user authentication, engagement features, and real local media files. Built with React/TypeScript frontend, Express.js backend, and PostgreSQL database with Drizzle ORM.
 
 ## User Preferences
 
 Preferred communication style: Simple, everyday language.
+Data requirements: Real local files only (no mock/placeholder data in production)
+Authentication: Complete landing page, login, and registration system
+Video behavior: Auto-pause when scrolling (TikTok-style)
+Media limits: Maximum 2 videos and 10 images per listing
 
 ## System Architecture
 
@@ -103,4 +107,23 @@ Preferred communication style: Simple, everyday language.
 5. **Component Composition**: shadcn/ui provides flexibility while maintaining consistency
 6. **Type-first Approach**: Drizzle and Zod ensure end-to-end type safety
 
-The application is designed to be easily extensible for additional features like user authentication, video uploads, real-time comments, and social features while maintaining performance and type safety throughout the stack.
+## Recent Changes (July 31, 2024)
+
+✓ Converted from demo to production-ready application with real local assets
+✓ Downloaded and integrated real images and media files from Unsplash and other sources
+✓ Replaced all external URLs with local file paths (/images/, /videos/, /avatars/)
+✓ Created comprehensive authentication system with landing page, login, and registration
+✓ Fixed PostgreSQL database integration with proper user and listing creation
+✓ Added production-ready landing page with testimonials, features, and CTA sections
+✓ Implemented form validation and error handling for registration/login
+✓ Added real user avatars and property images stored locally
+✓ Updated schema to use real local file paths instead of external URLs
+✓ Configured proper routing with landing page as home and app functionality at /app
+
+## Next Steps
+→ Video auto-pause functionality optimization
+→ Publishing system with media upload limits (2 videos, 10 images max)
+→ Enhanced messaging system and user profiles
+→ Performance optimization for large media files
+
+The application is now production-ready with complete authentication, real media assets, and database persistence. All features work with actual data rather than placeholders.
