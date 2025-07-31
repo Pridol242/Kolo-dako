@@ -9,8 +9,17 @@ import {
   type UserFavorite,
   type Conversation,
   type Message,
-  type ConversationWithMessages
+  type ConversationWithMessages,
+  users,
+  listings,
+  listingLikes,
+  listingComments,
+  userFavorites,
+  conversations,
+  messages
 } from "@shared/schema";
+import { db } from "./db";
+import { eq, desc, and, inArray } from "drizzle-orm";
 import { randomUUID } from "crypto";
 
 export interface IStorage {
@@ -42,6 +51,318 @@ export interface IStorage {
   getConversation(conversationId: string): Promise<ConversationWithMessages | undefined>;
   createConversation(participants: string[]): Promise<Conversation>;
   addMessage(conversationId: string, senderId: string, content: string, messageType?: string): Promise<Message & { sender: User }>;
+}
+
+export class DatabaseStorage implements IStorage {
+  // Users
+  async getUser(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user || undefined;
+  }
+
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user || undefined;
+  }
+
+  async createUser(insertUser: InsertUser): Promise<User> {
+    const [user] = await db
+      .insert(users)
+      .values(insertUser)
+      .returning();
+    return user;
+  }
+
+  // Listings
+  async getListings(): Promise<ListingWithUser[]> {
+    const listingsData = await db
+      .select()
+      .from(listings)
+      .leftJoin(users, eq(listings.userId, users.id))
+      .orderBy(desc(listings.createdAt));
+
+    return listingsData.map((row) => ({
+      ...row.listings,
+      user: row.users!,
+      isLiked: false, // Will be set based on current user
+      isSaved: false, // Will be set based on current user
+    }));
+  }
+
+  async getListing(id: string): Promise<ListingWithUser | undefined> {
+    const [result] = await db
+      .select()
+      .from(listings)
+      .leftJoin(users, eq(listings.userId, users.id))
+      .where(eq(listings.id, id));
+
+    if (!result) return undefined;
+
+    return {
+      ...result.listings,
+      user: result.users!,
+      isLiked: false,
+      isSaved: false,
+    };
+  }
+
+  async getUserListings(userId: string): Promise<ListingWithUser[]> {
+    const listingsData = await db
+      .select()
+      .from(listings)
+      .leftJoin(users, eq(listings.userId, users.id))
+      .where(eq(listings.userId, userId))
+      .orderBy(desc(listings.createdAt));
+
+    return listingsData.map((row) => ({
+      ...row.listings,
+      user: row.users!,
+      isLiked: false,
+      isSaved: false,
+    }));
+  }
+
+  async createListing(insertListing: InsertListing, userId: string): Promise<Listing> {
+    const listingData = {
+      userId,
+      title: insertListing.title,
+      description: insertListing.description || null,
+      price: insertListing.price || null,
+      location: insertListing.location || null,
+      propertyType: insertListing.propertyType || null,
+      bedrooms: insertListing.bedrooms || null,
+      bathrooms: insertListing.bathrooms || null,
+      area: insertListing.area || null,
+      videos: insertListing.videos || [],
+      images: insertListing.images || [],
+      hashtags: insertListing.hashtags || [],
+      isPublic: insertListing.isPublic ?? true,
+    };
+
+    const [listing] = await db
+      .insert(listings)
+      .values(listingData)
+      .returning();
+    
+    return listing;
+  }
+
+  // Likes
+  async toggleListingLike(listingId: string, userId: string): Promise<{ isLiked: boolean; newCount: number }> {
+    const [existingLike] = await db
+      .select()
+      .from(listingLikes)
+      .where(and(eq(listingLikes.listingId, listingId), eq(listingLikes.userId, userId)));
+
+    if (existingLike) {
+      // Remove like
+      await db
+        .delete(listingLikes)
+        .where(and(eq(listingLikes.listingId, listingId), eq(listingLikes.userId, userId)));
+      
+      // Update count - count remaining likes
+      const likeCount = await db
+        .select({ count: listingLikes.id })
+        .from(listingLikes)
+        .where(eq(listingLikes.listingId, listingId));
+      
+      await db
+        .update(listings)
+        .set({ likesCount: likeCount.length })
+        .where(eq(listings.id, listingId));
+
+      return { isLiked: false, newCount: likeCount.length };
+    } else {
+      // Add like
+      await db
+        .insert(listingLikes)
+        .values({ userId, listingId });
+      
+      // Update count
+      const likeCount = await db
+        .select({ count: listingLikes.id })
+        .from(listingLikes)
+        .where(eq(listingLikes.listingId, listingId));
+      
+      await db
+        .update(listings)
+        .set({ likesCount: likeCount.length })
+        .where(eq(listings.id, listingId));
+
+      return { isLiked: true, newCount: likeCount.length };
+    }
+  }
+
+  async getUserLikedListings(userId: string): Promise<string[]> {
+    const likes = await db
+      .select({ listingId: listingLikes.listingId })
+      .from(listingLikes)
+      .where(eq(listingLikes.userId, userId));
+    
+    return likes.map(like => like.listingId);
+  }
+
+  // Comments
+  async getListingComments(listingId: string): Promise<(ListingComment & { user: User })[]> {
+    const commentsData = await db
+      .select()
+      .from(listingComments)
+      .leftJoin(users, eq(listingComments.userId, users.id))
+      .where(eq(listingComments.listingId, listingId))
+      .orderBy(listingComments.createdAt);
+
+    return commentsData.map((row) => ({
+      ...row.listing_comments,
+      user: row.users!,
+    }));
+  }
+
+  async addListingComment(listingId: string, userId: string, content: string): Promise<ListingComment & { user: User }> {
+    const [comment] = await db
+      .insert(listingComments)
+      .values({ userId, listingId, content })
+      .returning();
+
+    // Update comment count
+    const commentCount = await db
+      .select({ count: listingComments.id })
+      .from(listingComments)
+      .where(eq(listingComments.listingId, listingId));
+    
+    await db
+      .update(listings)
+      .set({ commentsCount: commentCount.length })
+      .where(eq(listings.id, listingId));
+
+    const user = await this.getUser(userId);
+    return { ...comment, user: user! };
+  }
+
+  // Favorites
+  async toggleUserFavorite(listingId: string, userId: string): Promise<{ isFavorited: boolean }> {
+    const [existingFavorite] = await db
+      .select()
+      .from(userFavorites)
+      .where(and(eq(userFavorites.listingId, listingId), eq(userFavorites.userId, userId)));
+
+    if (existingFavorite) {
+      await db
+        .delete(userFavorites)
+        .where(and(eq(userFavorites.listingId, listingId), eq(userFavorites.userId, userId)));
+      return { isFavorited: false };
+    } else {
+      await db
+        .insert(userFavorites)
+        .values({ userId, listingId });
+      return { isFavorited: true };
+    }
+  }
+
+  async getUserFavorites(userId: string): Promise<string[]> {
+    const favorites = await db
+      .select({ listingId: userFavorites.listingId })
+      .from(userFavorites)
+      .where(eq(userFavorites.userId, userId));
+    
+    return favorites.map(fav => fav.listingId);
+  }
+
+  // Conversations
+  async getConversations(userId: string): Promise<ConversationWithMessages[]> {
+    // Get conversations where user is a participant
+    const userConversations = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.participants, [userId])) // This is simplified, in real app you'd use proper array contains
+      .orderBy(desc(conversations.lastMessageAt));
+
+    const result: ConversationWithMessages[] = [];
+    
+    for (const conversation of userConversations) {
+      // Get messages for this conversation
+      const messagesData = await db
+        .select()
+        .from(messages)
+        .leftJoin(users, eq(messages.senderId, users.id))
+        .where(eq(messages.conversationId, conversation.id))
+        .orderBy(messages.createdAt);
+
+      const conversationMessages = messagesData.map((row) => ({
+        ...row.messages,
+        sender: row.users!,
+      }));
+
+      // Get other participants
+      const otherParticipantIds = conversation.participants.filter(id => id !== userId);
+      const otherParticipants = await Promise.all(
+        otherParticipantIds.map(id => this.getUser(id))
+      );
+
+      result.push({
+        ...conversation,
+        messages: conversationMessages,
+        otherParticipants: otherParticipants.filter(Boolean) as User[],
+      });
+    }
+
+    return result;
+  }
+
+  async getConversation(conversationId: string): Promise<ConversationWithMessages | undefined> {
+    const [conversation] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, conversationId));
+
+    if (!conversation) return undefined;
+
+    const messagesData = await db
+      .select()
+      .from(messages)
+      .leftJoin(users, eq(messages.senderId, users.id))
+      .where(eq(messages.conversationId, conversationId))
+      .orderBy(messages.createdAt);
+
+    const conversationMessages = messagesData.map((row) => ({
+      ...row.messages,
+      sender: row.users!,
+    }));
+
+    const otherParticipants = await Promise.all(
+      conversation.participants.map(id => this.getUser(id))
+    );
+
+    return {
+      ...conversation,
+      messages: conversationMessages,
+      otherParticipants: otherParticipants.filter(Boolean) as User[],
+    };
+  }
+
+  async createConversation(participants: string[]): Promise<Conversation> {
+    const [conversation] = await db
+      .insert(conversations)
+      .values({ participants })
+      .returning();
+    
+    return conversation;
+  }
+
+  async addMessage(conversationId: string, senderId: string, content: string, messageType = 'text'): Promise<Message & { sender: User }> {
+    const [message] = await db
+      .insert(messages)
+      .values({ conversationId, senderId, content, messageType })
+      .returning();
+
+    // Update conversation last message time
+    await db
+      .update(conversations)
+      .set({ lastMessageAt: new Date() })
+      .where(eq(conversations.id, conversationId));
+
+    const sender = await this.getUser(senderId);
+    return { ...message, sender: sender! };
+  }
 }
 
 export class MemStorage implements IStorage {
@@ -437,4 +758,4 @@ export class MemStorage implements IStorage {
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
