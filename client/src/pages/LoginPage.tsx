@@ -26,11 +26,22 @@ export function LoginPage() {
       await new Promise(resolve => setTimeout(resolve, 1000));
       
       if (formData.username === 'sarah_dreamer' && formData.password === 'demo123') {
+        // Simuler la connexion avec les données utilisateur
+        const userData = {
+          id: 'user1',
+          username: 'sarah_dreamer',
+          displayName: 'Sarah Johnson',
+          profilePicture: '/avatars/sarah.jpg',
+        };
+        
+        // Stocker dans localStorage pour persistance
+        localStorage.setItem('auth-user', JSON.stringify(userData));
+        
         toast({
           title: "Connexion réussie !",
           description: "Bienvenue sur DreamFlow Rentals",
         });
-        setLocation('/');
+        setLocation('/app');
       } else {
         toast({
           title: "Erreur de connexion",
@@ -167,6 +178,22 @@ export function LoginPage() {
                   </span>
                 </Link>
               </p>
+              
+              <Link href="/app" onClick={() => {
+                // Activer le mode invité
+                const guestUser = {
+                  id: 'guest',
+                  username: 'guest',
+                  displayName: 'Utilisateur invité',
+                  profilePicture: '/avatars/guest.jpg',
+                  isGuest: true,
+                };
+                localStorage.setItem('auth-user', JSON.stringify(guestUser));
+              }}>
+                <Button variant="outline" className="w-full">
+                  Continuer sans compte
+                </Button>
+              </Link>
             </div>
           </CardContent>
         </Card>

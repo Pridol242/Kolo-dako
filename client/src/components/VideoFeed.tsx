@@ -3,10 +3,12 @@ import { ListingWithUser } from '@shared/schema';
 import { ListingCard } from './VideoCard';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { DebugPanel } from './DebugPanel';
-import { ArrowLeft, Search, Home, Heart, User, Play, MessageCircle } from 'lucide-react';
+import { ArrowLeft, Search, Home, Heart, User, Play, MessageCircle, LogOut } from 'lucide-react';
 import { useLocation } from 'wouter';
 import { Button } from '@/components/ui/button';
 import { MediaPlaybackProvider } from '@/contexts/MediaPlaybackContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/hooks/use-toast';
 
 // API request helper
 const apiRequest = async (url: string, options?: RequestInit) => {
@@ -33,6 +35,8 @@ export function VideoFeed() {
   const feedRef = useRef<HTMLDivElement>(null);
   const scrollTimeoutRef = useRef<NodeJS.Timeout>();
   const queryClient = useQueryClient();
+  const { isAuthenticated, isGuest, user, logout } = useAuth();
+  const { toast } = useToast();
 
   // Fetch listings
   const { data: listings = [], isLoading } = useQuery({
@@ -42,27 +46,48 @@ export function VideoFeed() {
 
   const currentListing = listings[currentListingIndex];
 
+  // Check authentication for interactions
+  const requireAuth = (action: string) => {
+    if (isGuest) {
+      toast({
+        title: "Connexion requise",
+        description: "Connectez-vous pour interagir avec les annonces",
+        variant: "destructive",
+      });
+      return false;
+    }
+    return true;
+  };
+
   // Mutations for interactions
   const likeMutation = useMutation({
-    mutationFn: (listingId: string) => apiRequest(`/api/listings/${listingId}/like`, { method: 'POST' }),
+    mutationFn: (listingId: string) => {
+      if (!requireAuth('like')) return Promise.reject('Authentication required');
+      return apiRequest(`/api/listings/${listingId}/like`, { method: 'POST' });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/listings'] });
     },
   });
 
   const favoriteMutation = useMutation({
-    mutationFn: (listingId: string) => apiRequest(`/api/listings/${listingId}/favorite`, { method: 'POST' }),
+    mutationFn: (listingId: string) => {
+      if (!requireAuth('favorite')) return Promise.reject('Authentication required');
+      return apiRequest(`/api/listings/${listingId}/favorite`, { method: 'POST' });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/listings'] });
     },
   });
 
   const commentMutation = useMutation({
-    mutationFn: ({ listingId, content }: { listingId: string; content: string }) => 
-      apiRequest(`/api/listings/${listingId}/comments`, { 
+    mutationFn: ({ listingId, content }: { listingId: string; content: string }) => {
+      if (!requireAuth('comment')) return Promise.reject('Authentication required');
+      return apiRequest(`/api/listings/${listingId}/comments`, { 
         method: 'POST', 
         body: JSON.stringify({ content }) 
-      }),
+      });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/listings'] });
     },
@@ -154,16 +179,67 @@ export function VideoFeed() {
   return (
     <MediaPlaybackProvider>
       <div className="bg-dark-custom text-white overflow-hidden h-screen">
-        {/* Header */}
+        {/* Header with user status */}
         <header className="fixed top-0 left-0 right-0 z-50 bg-gradient-to-b from-black/80 to-transparent p-4 md:p-6">
           <div className="flex items-center justify-between max-w-sm mx-auto md:max-w-md">
-            <Button variant="ghost" size="sm" className="text-white/80 hover:text-white">
+            <Button 
+              variant="ghost" 
+              size="sm" 
+              className="text-white/80 hover:text-white"
+              onClick={() => setLocation('/')}
+            >
               <ArrowLeft className="w-6 h-6" />
             </Button>
-            <h1 className="text-lg font-semibold text-white">Annonces</h1>
-            <Button variant="ghost" size="sm" className="text-white/80 hover:text-white">
-              <Search className="w-6 h-6" />
-            </Button>
+            
+            <div className="flex items-center space-x-2">
+              <h1 className="text-lg font-semibold text-white">DreamFlow</h1>
+              
+              {isGuest && (
+                <div className="flex items-center space-x-1 bg-orange-500/20 px-2 py-1 rounded-full">
+                  <User className="w-3 h-3 text-orange-200" />
+                  <span className="text-orange-200 text-xs">Invité</span>
+                </div>
+              )}
+              
+              {isAuthenticated && user && (
+                <div className="flex items-center space-x-1">
+                  <img 
+                    src={user.profilePicture} 
+                    alt={user.displayName}
+                    className="w-6 h-6 rounded-full object-cover"
+                  />
+                  <span className="text-white text-xs">{user.displayName}</span>
+                </div>
+              )}
+            </div>
+            
+            <div className="flex items-center space-x-2">
+              {isGuest && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setLocation('/login')}
+                  className="text-orange-200 hover:bg-orange-500/20 text-xs px-2 py-1 h-auto"
+                >
+                  Connexion
+                </Button>
+              )}
+              
+              {isAuthenticated && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={logout}
+                  className="text-white/80 hover:text-white"
+                >
+                  <LogOut className="w-4 h-4" />
+                </Button>
+              )}
+              
+              <Button variant="ghost" size="sm" className="text-white/80 hover:text-white">
+                <Search className="w-6 h-6" />
+              </Button>
+            </div>
           </div>
         </header>
 
@@ -200,13 +276,40 @@ export function VideoFeed() {
             <Button variant="ghost" size="sm" className="text-white/60 hover:text-white">
               <Search className="w-6 h-6" />
             </Button>
-            <Button variant="ghost" size="sm" className="text-white/60 hover:text-white" onClick={() => setLocation('/create')}>
+            <Button 
+              variant="ghost" 
+              size="sm" 
+              className={`text-white/60 hover:text-white ${isGuest ? 'opacity-50' : ''}`}
+              onClick={() => {
+                if (requireAuth('create')) {
+                  setLocation('/create');
+                }
+              }}
+            >
               <Play className="w-6 h-6" />
             </Button>
-            <Button variant="ghost" size="sm" className="text-white/60 hover:text-white" onClick={() => setLocation('/messages')}>
+            <Button 
+              variant="ghost" 
+              size="sm" 
+              className={`text-white/60 hover:text-white ${isGuest ? 'opacity-50' : ''}`}
+              onClick={() => {
+                if (requireAuth('messages')) {
+                  setLocation('/messages');
+                }
+              }}
+            >
               <MessageCircle className="w-6 h-6" />
             </Button>
-            <Button variant="ghost" size="sm" className="text-white/60 hover:text-white" onClick={() => setLocation('/profile')}>
+            <Button 
+              variant="ghost" 
+              size="sm" 
+              className={`text-white/60 hover:text-white ${isGuest ? 'opacity-50' : ''}`}
+              onClick={() => {
+                if (requireAuth('profile')) {
+                  setLocation('/profile');
+                }
+              }}
+            >
               <User className="w-6 h-6" />
             </Button>
           </div>

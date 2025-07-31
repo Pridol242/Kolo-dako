@@ -69,12 +69,22 @@ export function RegisterPage() {
       // Simulation de création de compte - en production, vous appelleriez votre API
       await new Promise(resolve => setTimeout(resolve, 1500));
       
+      // Créer le compte et connecter automatiquement
+      const userData = {
+        id: 'new-user-' + Date.now(),
+        username: formData.username,
+        displayName: formData.displayName,
+        profilePicture: '/avatars/guest.jpg', // Avatar par défaut
+      };
+      
+      localStorage.setItem('auth-user', JSON.stringify(userData));
+      
       toast({
         title: "Compte créé avec succès !",
         description: "Bienvenue sur DreamFlow Rentals",
       });
       
-      setLocation('/login');
+      setLocation('/app');
     } catch (error) {
       toast({
         title: "Erreur",
@@ -308,6 +318,22 @@ export function RegisterPage() {
                   </span>
                 </Link>
               </p>
+              
+              <Link href="/app" onClick={() => {
+                // Activer le mode invité
+                const guestUser = {
+                  id: 'guest',
+                  username: 'guest',
+                  displayName: 'Utilisateur invité',
+                  profilePicture: '/avatars/guest.jpg',
+                  isGuest: true,
+                };
+                localStorage.setItem('auth-user', JSON.stringify(guestUser));
+              }}>
+                <Button variant="outline" className="w-full">
+                  Continuer sans compte
+                </Button>
+              </Link>
             </div>
           </CardContent>
         </Card>
