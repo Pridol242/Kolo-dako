@@ -5,12 +5,18 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import VideoFeedPage from "@/pages/VideoFeedPage";
+import CreateListingPage from "@/pages/CreateListingPage";
+import MessagesPage from "@/pages/MessagesPage";
+import ProfilePage from "@/pages/ProfilePage";
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={VideoFeedPage} />
       <Route path="/feed" component={VideoFeedPage} />
+      <Route path="/create" component={CreateListingPage} />
+      <Route path="/messages" component={MessagesPage} />
+      <Route path="/profile" component={ProfilePage} />
       {/* Fallback to 404 */}
       <Route component={NotFound} />
     </Switch>
