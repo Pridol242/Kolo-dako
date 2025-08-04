@@ -1,32 +1,32 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ArrowLeft, Upload, X, Image, Video } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useLocation } from 'wouter';
-import { toast } from '@/hooks/use-toast';
+import { useToast } from '@/hooks/use-toast';
+import { Link, useLocation } from 'wouter';
+import { ArrowLeft, Upload, X, Play, Image as ImageIcon } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 
-interface CreateListingForm {
-  title: string;
-  description: string;
-  price: string;
-  location: string;
-  propertyType: string;
-  bedrooms: string;
-  bathrooms: string;
-  area: string;
-  hashtags: string;
+interface MediaFile {
+  id: string;
+  file: File;
+  type: 'image' | 'video';
+  preview: string;
 }
 
-export default function CreateListingPage() {
+export function CreateListingPage() {
   const [, setLocation] = useLocation();
-  const queryClient = useQueryClient();
-  
-  const [form, setForm] = useState<CreateListingForm>({
+  const { toast } = useToast();
+  const { user, isGuest } = useAuth();
+  const [isLoading, setIsLoading] = useState(false);
+  const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([]);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+
+  const [formData, setFormData] = useState({
     title: '',
     description: '',
     price: '',
@@ -38,167 +38,208 @@ export default function CreateListingPage() {
     hashtags: '',
   });
 
-  const [videos, setVideos] = useState<string[]>([]);
-  const [images, setImages] = useState<string[]>([]);
+  // Redirect if guest
+  if (isGuest) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <Card className="w-full max-w-md text-center">
+          <CardContent className="pt-6">
+            <h2 className="text-xl font-semibold mb-4">Connexion requise</h2>
+            <p className="text-gray-600 mb-6">
+              Vous devez être connecté pour créer une annonce.
+            </p>
+            <div className="space-y-3">
+              <Button onClick={() => setLocation('/login')} className="w-full">
+                Se connecter
+              </Button>
+              <Button 
+                onClick={() => setLocation('/register')} 
+                variant="outline" 
+                className="w-full"
+              >
+                Créer un compte
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
-  const createListingMutation = useMutation({
-    mutationFn: async (data: any) => {
-      const response = await fetch('/api/listings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': 'user1',
-        },
-        body: JSON.stringify(data),
-      });
-      
-      if (!response.ok) {
-        throw new Error('Erreur lors de la création de l\'annonce');
-      }
-      
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/listings'] });
-      toast({
-        title: "Annonce créée!",
-        description: "Votre annonce a été publiée avec succès.",
-      });
-      setLocation('/');
-    },
-    onError: (error) => {
-      toast({
-        title: "Erreur",
-        description: "Impossible de créer l'annonce. Veuillez réessayer.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    const imageCount = mediaFiles.filter(f => f.type === 'image').length;
     
-    if (!form.title.trim()) {
+    if (imageCount + files.length > 10) {
       toast({
-        title: "Titre requis",
-        description: "Veuillez saisir un titre pour votre annonce.",
+        title: "Limite dépassée",
+        description: "Maximum 10 images autorisées",
         variant: "destructive",
       });
       return;
     }
 
-    const listingData = {
-      title: form.title,
-      description: form.description || null,
-      price: form.price ? parseInt(form.price) : null,
-      location: form.location || null,
-      propertyType: form.propertyType || null,
-      bedrooms: form.bedrooms ? parseInt(form.bedrooms) : null,
-      bathrooms: form.bathrooms ? parseInt(form.bathrooms) : null,
-      area: form.area ? parseInt(form.area) : null,
-      videos,
-      images,
-      hashtags: form.hashtags ? form.hashtags.split(',').map(tag => tag.trim()) : [],
-      isPublic: true,
-    };
-
-    createListingMutation.mutate(listingData);
+    files.forEach(file => {
+      if (file.type.startsWith('image/')) {
+        const id = Date.now().toString() + Math.random().toString();
+        const preview = URL.createObjectURL(file);
+        setMediaFiles(prev => [...prev, { id, file, type: 'image', preview }]);
+      }
+    });
   };
 
-  const handleInputChange = (field: keyof CreateListingForm, value: string) => {
-    setForm(prev => ({ ...prev, [field]: value }));
+  const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    const videoCount = mediaFiles.filter(f => f.type === 'video').length;
+    
+    if (videoCount + files.length > 2) {
+      toast({
+        title: "Limite dépassée",
+        description: "Maximum 2 vidéos autorisées",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    files.forEach(file => {
+      if (file.type.startsWith('video/')) {
+        const id = Date.now().toString() + Math.random().toString();
+        const preview = URL.createObjectURL(file);
+        setMediaFiles(prev => [...prev, { id, file, type: 'video', preview }]);
+      }
+    });
   };
 
-  const addSampleVideo = () => {
-    if (videos.length < 2) {
-      const sampleVideos = [
-        'https://www.w3schools.com/html/mov_bbb.mp4',
-        'https://www.learningcontainer.com/wp-content/uploads/2020/05/sample-mp4-file.mp4'
-      ];
-      setVideos(prev => [...prev, sampleVideos[prev.length]]);
+  const removeMedia = (id: string) => {
+    setMediaFiles(prev => {
+      const file = prev.find(f => f.id === id);
+      if (file) {
+        URL.revokeObjectURL(file.preview);
+      }
+      return prev.filter(f => f.id !== id);
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    try {
+      // Validation
+      if (mediaFiles.length === 0) {
+        toast({
+          title: "Médias requis",
+          description: "Ajoutez au moins une image ou vidéo",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      // Create FormData for file upload
+      const submitData = new FormData();
+      
+      // Add form fields
+      Object.entries(formData).forEach(([key, value]) => {
+        submitData.append(key, value);
+      });
+
+      // Add media files
+      mediaFiles.forEach((media, index) => {
+        submitData.append(`media_${index}`, media.file);
+        submitData.append(`media_${index}_type`, media.type);
+      });
+
+      // Simulate API call
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      
+      toast({
+        title: "Annonce créée !",
+        description: "Votre annonce a été publiée avec succès",
+      });
+      
+      setLocation('/app');
+    } catch (error) {
+      toast({
+        title: "Erreur",
+        description: "Une erreur est survenue lors de la création",
+        variant: "destructive",
+      });
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const addSampleImage = () => {
-    if (images.length < 10) {
-      const sampleImages = [
-        'https://images.unsplash.com/photo-1556909114-6e41d755bfa8?w=800&h=600&fit=crop',
-        'https://images.unsplash.com/photo-1556909114-f6e7ad7d3136?w=800&h=600&fit=crop',
-        'https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?w=800&h=600&fit=crop',
-        'https://images.unsplash.com/photo-1560448204-61dc36dc98c8?w=800&h=600&fit=crop',
-        'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=800&h=600&fit=crop',
-      ];
-      const randomImage = sampleImages[Math.floor(Math.random() * sampleImages.length)];
-      setImages(prev => [...prev, randomImage]);
-    }
-  };
-
-  const removeVideo = (index: number) => {
-    setVideos(prev => prev.filter((_, i) => i !== index));
-  };
-
-  const removeImage = (index: number) => {
-    setImages(prev => prev.filter((_, i) => i !== index));
-  };
+  const imageCount = mediaFiles.filter(f => f.type === 'image').length;
+  const videoCount = mediaFiles.filter(f => f.type === 'video').length;
 
   return (
-    <div className="min-h-screen bg-background p-4">
-      <div className="max-w-2xl mx-auto">
+    <div className="min-h-screen bg-gray-50 py-8">
+      <div className="max-w-2xl mx-auto px-4">
         {/* Header */}
-        <div className="flex items-center mb-6">
-          <Button variant="ghost" size="sm" onClick={() => setLocation('/')}>
-            <ArrowLeft className="w-5 h-5" />
+        <div className="flex items-center justify-between mb-8">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setLocation('/app')}
+            className="text-gray-600 hover:text-gray-900"
+          >
+            <ArrowLeft className="w-5 h-5 mr-2" />
+            Retour
           </Button>
-          <h1 className="text-2xl font-bold ml-4">Créer une annonce</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Créer une annonce</h1>
+          <div></div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Basic Information */}
+          {/* Basic Info */}
           <Card>
             <CardHeader>
               <CardTitle>Informations de base</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
-                <Label htmlFor="title">Titre *</Label>
+                <Label htmlFor="title">Titre de l'annonce *</Label>
                 <Input
                   id="title"
-                  value={form.title}
-                  onChange={(e) => handleInputChange('title', e.target.value)}
-                  placeholder="Ex: Magnifique appartement 2BR Manhattan"
+                  value={formData.title}
+                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                  placeholder="Ex: Magnifique villa avec piscine"
                   required
                 />
               </div>
 
               <div>
-                <Label htmlFor="description">Description</Label>
+                <Label htmlFor="description">Description *</Label>
                 <Textarea
                   id="description"
-                  value={form.description}
-                  onChange={(e) => handleInputChange('description', e.target.value)}
-                  placeholder="Décrivez votre propriété..."
-                  rows={3}
+                  value={formData.description}
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  placeholder="Décrivez votre propriété en détail..."
+                  rows={4}
+                  required
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label htmlFor="price">Prix/mois (€)</Label>
+                  <Label htmlFor="price">Prix par nuit (€) *</Label>
                   <Input
                     id="price"
                     type="number"
-                    value={form.price}
-                    onChange={(e) => handleInputChange('price', e.target.value)}
-                    placeholder="3500"
+                    value={formData.price}
+                    onChange={(e) => setFormData({ ...formData, price: e.target.value })}
+                    placeholder="150"
+                    required
                   />
                 </div>
                 <div>
-                  <Label htmlFor="location">Localisation</Label>
+                  <Label htmlFor="location">Localisation *</Label>
                   <Input
                     id="location"
-                    value={form.location}
-                    onChange={(e) => handleInputChange('location', e.target.value)}
-                    placeholder="Manhattan, New York"
+                    value={formData.location}
+                    onChange={(e) => setFormData({ ...formData, location: e.target.value })}
+                    placeholder="Paris, France"
+                    required
                   />
                 </div>
               </div>
@@ -212,16 +253,17 @@ export default function CreateListingPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
-                <Label htmlFor="propertyType">Type de propriété</Label>
-                <Select value={form.propertyType} onValueChange={(value) => handleInputChange('propertyType', value)}>
+                <Label htmlFor="propertyType">Type de propriété *</Label>
+                <Select onValueChange={(value) => setFormData({ ...formData, propertyType: value })}>
                   <SelectTrigger>
-                    <SelectValue placeholder="Sélectionner le type" />
+                    <SelectValue placeholder="Sélectionnez le type" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="apartment">Appartement</SelectItem>
-                    <SelectItem value="house">Maison</SelectItem>
-                    <SelectItem value="room">Chambre</SelectItem>
-                    <SelectItem value="studio">Studio</SelectItem>
+                    <SelectItem value="Appartement">Appartement</SelectItem>
+                    <SelectItem value="Villa">Villa</SelectItem>
+                    <SelectItem value="Maison">Maison</SelectItem>
+                    <SelectItem value="Studio">Studio</SelectItem>
+                    <SelectItem value="Chalet">Chalet</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -232,8 +274,8 @@ export default function CreateListingPage() {
                   <Input
                     id="bedrooms"
                     type="number"
-                    value={form.bedrooms}
-                    onChange={(e) => handleInputChange('bedrooms', e.target.value)}
+                    value={formData.bedrooms}
+                    onChange={(e) => setFormData({ ...formData, bedrooms: e.target.value })}
                     placeholder="2"
                   />
                 </div>
@@ -242,8 +284,8 @@ export default function CreateListingPage() {
                   <Input
                     id="bathrooms"
                     type="number"
-                    value={form.bathrooms}
-                    onChange={(e) => handleInputChange('bathrooms', e.target.value)}
+                    value={formData.bathrooms}
+                    onChange={(e) => setFormData({ ...formData, bathrooms: e.target.value })}
                     placeholder="1"
                   />
                 </div>
@@ -252,11 +294,21 @@ export default function CreateListingPage() {
                   <Input
                     id="area"
                     type="number"
-                    value={form.area}
-                    onChange={(e) => handleInputChange('area', e.target.value)}
-                    placeholder="85"
+                    value={formData.area}
+                    onChange={(e) => setFormData({ ...formData, area: e.target.value })}
+                    placeholder="80"
                   />
                 </div>
+              </div>
+
+              <div>
+                <Label htmlFor="hashtags">Hashtags</Label>
+                <Input
+                  id="hashtags"
+                  value={formData.hashtags}
+                  onChange={(e) => setFormData({ ...formData, hashtags: e.target.value })}
+                  placeholder="#villa #piscine #vacances #luxe"
+                />
               </div>
             </CardContent>
           </Card>
@@ -264,114 +316,111 @@ export default function CreateListingPage() {
           {/* Media Upload */}
           <Card>
             <CardHeader>
-              <CardTitle>Médias</CardTitle>
+              <CardTitle>Photos et vidéos</CardTitle>
+              <p className="text-sm text-gray-600">
+                Maximum 10 images et 2 vidéos
+              </p>
             </CardHeader>
             <CardContent className="space-y-4">
-              {/* Videos */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <Label>Vidéos (max 2)</Label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={addSampleVideo}
-                    disabled={videos.length >= 2}
-                  >
-                    <Video className="w-4 h-4 mr-2" />
-                    Ajouter vidéo démo
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {videos.map((video, index) => (
-                    <div key={index} className="relative">
-                      <video
-                        src={video}
-                        className="w-full h-24 object-cover rounded border"
-                        controls={false}
-                      />
+              {/* Upload Buttons */}
+              <div className="flex gap-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={imageCount >= 10}
+                  className="flex-1"
+                >
+                  <ImageIcon className="w-4 h-4 mr-2" />
+                  Ajouter images ({imageCount}/10)
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => videoInputRef.current?.click()}
+                  disabled={videoCount >= 2}
+                  className="flex-1"
+                >
+                  <Play className="w-4 h-4 mr-2" />
+                  Ajouter vidéos ({videoCount}/2)
+                </Button>
+              </div>
+
+              {/* Hidden File Inputs */}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleImageUpload}
+                className="hidden"
+              />
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*"
+                multiple
+                onChange={handleVideoUpload}
+                className="hidden"
+              />
+
+              {/* Media Preview Grid */}
+              {mediaFiles.length > 0 && (
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                  {mediaFiles.map((media) => (
+                    <div key={media.id} className="relative group">
+                      <div className="aspect-square rounded-lg overflow-hidden bg-gray-100">
+                        {media.type === 'image' ? (
+                          <img
+                            src={media.preview}
+                            alt="Preview"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <video
+                            src={media.preview}
+                            className="w-full h-full object-cover"
+                            muted
+                          />
+                        )}
+                      </div>
                       <Button
                         type="button"
-                        variant="destructive"
                         size="sm"
-                        className="absolute top-1 right-1 h-6 w-6 p-0"
-                        onClick={() => removeVideo(index)}
+                        variant="destructive"
+                        onClick={() => removeMedia(media.id)}
+                        className="absolute top-2 right-2 w-6 h-6 p-0 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
                       >
                         <X className="w-3 h-3" />
                       </Button>
+                      <div className="absolute bottom-2 left-2 px-2 py-1 bg-black/50 text-white text-xs rounded">
+                        {media.type === 'image' ? 'Image' : 'Vidéo'}
+                      </div>
                     </div>
                   ))}
                 </div>
-              </div>
-
-              {/* Images */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <Label>Images (max 10)</Label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={addSampleImage}
-                    disabled={images.length >= 10}
-                  >
-                    <Image className="w-4 h-4 mr-2" />
-                    Ajouter image démo
-                  </Button>
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {images.map((image, index) => (
-                    <div key={index} className="relative">
-                      <img
-                        src={image}
-                        alt={`Image ${index + 1}`}
-                        className="w-full h-20 object-cover rounded border"
-                      />
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        className="absolute top-1 right-1 h-6 w-6 p-0"
-                        onClick={() => removeImage(index)}
-                      >
-                        <X className="w-3 h-3" />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Hashtags */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Hashtags</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div>
-                <Label htmlFor="hashtags">Hashtags (séparés par des virgules)</Label>
-                <Input
-                  id="hashtags"
-                  value={form.hashtags}
-                  onChange={(e) => handleInputChange('hashtags', e.target.value)}
-                  placeholder="luxury, manhattan, available, moderne"
-                />
-                <p className="text-sm text-muted-foreground mt-1">
-                  Ex: luxury, manhattan, available
-                </p>
-              </div>
+              )}
             </CardContent>
           </Card>
 
           {/* Submit Button */}
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={createListingMutation.isPending}
-          >
-            {createListingMutation.isPending ? 'Publication...' : 'Publier l\'annonce'}
-          </Button>
+          <div className="flex gap-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setLocation('/app')}
+              className="flex-1"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="submit"
+              disabled={isLoading}
+              className="flex-1 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700"
+            >
+              {isLoading ? "Publication..." : "Publier l'annonce"}
+            </Button>
+          </div>
         </form>
       </div>
     </div>

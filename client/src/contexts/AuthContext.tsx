@@ -1,8 +1,11 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { supabase, signOut as supabaseSignOut } from '@/lib/supabase';
+import type { User } from '@supabase/supabase-js';
 
 interface AuthUser {
   id: string;
-  username: string;
+  email?: string;
+  phone?: string;
   displayName: string;
   profilePicture: string;
   isGuest?: boolean;
@@ -10,10 +13,12 @@ interface AuthUser {
 
 interface AuthContextType {
   user: AuthUser | null;
+  supabaseUser: User | null;
   isAuthenticated: boolean;
   isGuest: boolean;
+  isLoading: boolean;
   login: (userData: AuthUser) => void;
-  logout: () => void;
+  logout: () => Promise<void>;
   setGuestMode: () => void;
 }
 
@@ -21,7 +26,6 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const GUEST_USER: AuthUser = {
   id: 'guest',
-  username: 'guest',
   displayName: 'Utilisateur invité',
   profilePicture: '/avatars/guest.jpg',
   isGuest: true,
@@ -29,13 +33,68 @@ const GUEST_USER: AuthUser = {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [supabaseUser, setSupabaseUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    // Check if user is stored in localStorage
-    const storedUser = localStorage.getItem('auth-user');
-    if (storedUser) {
-      setUser(JSON.parse(storedUser));
-    }
+    // Get initial session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        setSupabaseUser(session.user);
+        setUser({
+          id: session.user.id,
+          email: session.user.email,
+          phone: session.user.phone,
+          displayName: session.user.user_metadata?.full_name || session.user.email || 'Utilisateur',
+          profilePicture: session.user.user_metadata?.avatar_url || '/avatars/guest.jpg',
+        });
+      } else {
+        // Check localStorage for guest or legacy users
+        const storedUser = localStorage.getItem('auth-user');
+        if (storedUser) {
+          setUser(JSON.parse(storedUser));
+        }
+      }
+      setIsLoading(false);
+    });
+
+    // Listen for auth changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (event, session) => {
+        console.log('Auth state changed:', event, session?.user);
+        
+        if (session?.user) {
+          setSupabaseUser(session.user);
+          const userData = {
+            id: session.user.id,
+            email: session.user.email,
+            phone: session.user.phone,
+            displayName: session.user.user_metadata?.full_name || session.user.email || 'Utilisateur',
+            profilePicture: session.user.user_metadata?.avatar_url || '/avatars/guest.jpg',
+          };
+          setUser(userData);
+          localStorage.setItem('auth-user', JSON.stringify(userData));
+        } else {
+          setSupabaseUser(null);
+          // Keep guest mode if it was active
+          const storedUser = localStorage.getItem('auth-user');
+          if (storedUser) {
+            const parsed = JSON.parse(storedUser);
+            if (parsed.isGuest) {
+              setUser(parsed);
+            } else {
+              setUser(null);
+              localStorage.removeItem('auth-user');
+            }
+          } else {
+            setUser(null);
+          }
+        }
+        setIsLoading(false);
+      }
+    );
+
+    return () => subscription.unsubscribe();
   }, []);
 
   const login = (userData: AuthUser) => {
@@ -43,8 +102,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('auth-user', JSON.stringify(userData));
   };
 
-  const logout = () => {
+  const logout = async () => {
+    if (supabaseUser) {
+      await supabaseSignOut();
+    }
     setUser(null);
+    setSupabaseUser(null);
     localStorage.removeItem('auth-user');
   };
 
@@ -55,8 +118,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = {
     user,
-    isAuthenticated: !!user && !user.isGuest,
+    supabaseUser,
+    isAuthenticated: !!user && !user.isGuest && !!supabaseUser,
     isGuest: !!user?.isGuest,
+    isLoading,
     login,
     logout,
     setGuestMode,

@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
 import NotFound from "@/pages/not-found";
 import VideoFeedPage from "@/pages/VideoFeedPage";
-import CreateListingPage from "@/pages/CreateListingPage";
+import { CreateListingPage } from "@/pages/CreateListingPage";
 import MessagesPage from "@/pages/MessagesPage";
 import ProfilePage from "@/pages/ProfilePage";
 import { LandingPage } from "@/pages/LandingPage";
