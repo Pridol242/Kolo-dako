@@ -77,6 +77,46 @@ export const messages = pgTable("messages", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// User browsing history and interactions for recommendations
+export const userInteractions = pgTable("user_interactions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  listingId: varchar("listing_id").references(() => listings.id).notNull(),
+  interactionType: text("interaction_type").notNull(), // view, like, share, save, comment, contact
+  duration: integer("duration"), // time spent viewing (in seconds)
+  scrollDepth: integer("scroll_depth"), // percentage scrolled (0-100)
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// User preferences derived from interactions
+export const userPreferences = pgTable("user_preferences", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  propertyType: text("property_type"), // preferred property type
+  priceRangeMin: integer("price_range_min"),
+  priceRangeMax: integer("price_range_max"),
+  preferredBedrooms: integer("preferred_bedrooms"),
+  preferredBathrooms: integer("preferred_bathrooms"),
+  preferredLocation: text("preferred_location"),
+  preferredAreaMin: integer("preferred_area_min"),
+  preferredAreaMax: integer("preferred_area_max"),
+  hashtags: text("hashtags").array().default([]), // preferred hashtags
+  updatedAt: timestamp("updated_at").defaultNow(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Recommendation cache for performance
+export const recommendations = pgTable("recommendations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  listingId: varchar("listing_id").references(() => listings.id).notNull(),
+  score: integer("score").notNull(), // recommendation score (0-100)
+  reason: text("reason"), // why this was recommended
+  recommendationType: text("recommendation_type"), // similar_users, similar_properties, popular, trending
+  isShown: boolean("is_shown").default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -123,6 +163,32 @@ export const insertMessageSchema = createInsertSchema(messages).pick({
   messageType: true,
 });
 
+export const insertUserInteractionSchema = createInsertSchema(userInteractions).pick({
+  listingId: true,
+  interactionType: true,
+  duration: true,
+  scrollDepth: true,
+});
+
+export const insertUserPreferencesSchema = createInsertSchema(userPreferences).pick({
+  propertyType: true,
+  priceRangeMin: true,
+  priceRangeMax: true,
+  preferredBedrooms: true,
+  preferredBathrooms: true,
+  preferredLocation: true,
+  preferredAreaMin: true,
+  preferredAreaMax: true,
+  hashtags: true,
+});
+
+export const insertRecommendationSchema = createInsertSchema(recommendations).pick({
+  listingId: true,
+  score: true,
+  reason: true,
+  recommendationType: true,
+});
+
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 export type InsertListing = z.infer<typeof insertListingSchema>;
@@ -132,6 +198,12 @@ export type ListingComment = typeof listingComments.$inferSelect;
 export type UserFavorite = typeof userFavorites.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Message = typeof messages.$inferSelect;
+export type InsertUserInteraction = z.infer<typeof insertUserInteractionSchema>;
+export type UserInteraction = typeof userInteractions.$inferSelect;
+export type InsertUserPreferences = z.infer<typeof insertUserPreferencesSchema>;
+export type UserPreferences = typeof userPreferences.$inferSelect;
+export type InsertRecommendation = z.infer<typeof insertRecommendationSchema>;
+export type Recommendation = typeof recommendations.$inferSelect;
 
 // Extended types for frontend usage
 export type ListingWithUser = Listing & {
@@ -139,9 +211,29 @@ export type ListingWithUser = Listing & {
   isLiked?: boolean;
   isSaved?: boolean;
   comments?: (ListingComment & { user: User })[];
+  recommendationScore?: number;
+  recommendationReason?: string;
 };
 
 export type ConversationWithMessages = Conversation & {
   messages: (Message & { sender: User })[];
   otherParticipants: User[];
+};
+
+export type RecommendationWithListing = Recommendation & {
+  listing: ListingWithUser;
+};
+
+export type UserInteractionSummary = {
+  totalViews: number;
+  totalLikes: number;
+  totalSaves: number;
+  totalComments: number;
+  totalShares: number;
+  averageViewDuration: number;
+  averageScrollDepth: number;
+  favoritePropertyTypes: string[];
+  averagePriceRange: { min: number; max: number };
+  favoriteLocations: string[];
+  favoriteHashtags: string[];
 };

@@ -8,6 +8,7 @@ import { ArrowLeft, MapPin, Calendar, Edit2, Heart, Grid, MessageCircle } from '
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { ListingWithUser } from '@shared/schema';
+import RecommendationsSection from '@/components/RecommendationsSection';
 
 const apiRequest = async (url: string, options?: RequestInit) => {
   const response = await fetch(url, {
@@ -141,7 +142,7 @@ export default function ProfilePage() {
 
         {/* Content Tabs */}
         <Tabs defaultValue="listings" className="w-full">
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="listings" className="flex items-center">
               <Grid className="w-4 h-4 mr-2" />
               Mes annonces ({userListings.length})
@@ -149,6 +150,10 @@ export default function ProfilePage() {
             <TabsTrigger value="favorites" className="flex items-center">
               <Heart className="w-4 h-4 mr-2" />
               Favoris ({favoriteListings.length})
+            </TabsTrigger>
+            <TabsTrigger value="recommendations" className="flex items-center">
+              <MessageCircle className="w-4 h-4 mr-2" />
+              Recommandations
             </TabsTrigger>
           </TabsList>
           
@@ -273,6 +278,10 @@ export default function ProfilePage() {
                 ))}
               </div>
             )}
+          </TabsContent>
+
+          <TabsContent value="recommendations" className="mt-6">
+            <RecommendationsSection />
           </TabsContent>
         </Tabs>
       </div>

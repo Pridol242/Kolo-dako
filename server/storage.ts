@@ -10,13 +10,24 @@ import {
   type Conversation,
   type Message,
   type ConversationWithMessages,
+  type UserInteraction,
+  type InsertUserInteraction,
+  type UserPreferences,
+  type InsertUserPreferences,
+  type Recommendation,
+  type InsertRecommendation,
+  type RecommendationWithListing,
+  type UserInteractionSummary,
   users,
   listings,
   listingLikes,
   listingComments,
   userFavorites,
   conversations,
-  messages
+  messages,
+  userInteractions,
+  userPreferences,
+  recommendations
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, inArray } from "drizzle-orm";
@@ -51,6 +62,19 @@ export interface IStorage {
   getConversation(conversationId: string): Promise<ConversationWithMessages | undefined>;
   createConversation(participants: string[]): Promise<Conversation>;
   addMessage(conversationId: string, senderId: string, content: string, messageType?: string): Promise<Message & { sender: User }>;
+  
+  // User Interactions & Tracking
+  recordUserInteraction(userId: string, interaction: InsertUserInteraction): Promise<UserInteraction>;
+  getUserInteractionSummary(userId: string): Promise<UserInteractionSummary>;
+  
+  // User Preferences
+  getUserPreferences(userId: string): Promise<UserPreferences | undefined>;
+  updateUserPreferences(userId: string, preferences: InsertUserPreferences): Promise<UserPreferences>;
+  
+  // Recommendations
+  getRecommendations(userId: string, limit?: number): Promise<RecommendationWithListing[]>;
+  generateRecommendations(userId: string): Promise<Recommendation[]>;
+  markRecommendationAsShown(recommendationId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -363,6 +387,277 @@ export class DatabaseStorage implements IStorage {
     const sender = await this.getUser(senderId);
     return { ...message, sender: sender! };
   }
+
+  // User Interactions & Tracking
+  async recordUserInteraction(userId: string, interaction: InsertUserInteraction): Promise<UserInteraction> {
+    const [userInteraction] = await db
+      .insert(userInteractions)
+      .values({ userId, ...interaction })
+      .returning();
+    return userInteraction;
+  }
+
+  async getUserInteractionSummary(userId: string): Promise<UserInteractionSummary> {
+    const interactions = await db
+      .select()
+      .from(userInteractions)
+      .where(eq(userInteractions.userId, userId));
+
+    // Calculate summary statistics
+    const totalViews = interactions.filter(i => i.interactionType === 'view').length;
+    const totalLikes = interactions.filter(i => i.interactionType === 'like').length;
+    const totalSaves = interactions.filter(i => i.interactionType === 'save').length;
+    const totalComments = interactions.filter(i => i.interactionType === 'comment').length;
+    const totalShares = interactions.filter(i => i.interactionType === 'share').length;
+
+    const viewInteractions = interactions.filter(i => i.interactionType === 'view' && i.duration);
+    const averageViewDuration = viewInteractions.length > 0 
+      ? viewInteractions.reduce((sum, i) => sum + (i.duration || 0), 0) / viewInteractions.length
+      : 0;
+
+    const scrollInteractions = interactions.filter(i => i.scrollDepth);
+    const averageScrollDepth = scrollInteractions.length > 0
+      ? scrollInteractions.reduce((sum, i) => sum + (i.scrollDepth || 0), 0) / scrollInteractions.length
+      : 0;
+
+    // Get listings the user interacted with to analyze preferences
+    const interactedListingIds: string[] = Array.from(new Set(interactions.map(i => i.listingId))).filter((id): id is string => !!id);
+    const interactedListings = interactedListingIds.length > 0 ? await db
+      .select()
+      .from(listings)
+      .where(inArray(listings.id, interactedListingIds)) : [];
+
+    // Analyze preferences
+    const propertyTypeCounts = new Map<string, number>();
+    const locationCounts = new Map<string, number>();
+    let totalPrice = 0;
+    let priceCount = 0;
+
+    interactedListings.forEach(listing => {
+      if (listing.propertyType) {
+        propertyTypeCounts.set(listing.propertyType, (propertyTypeCounts.get(listing.propertyType) || 0) + 1);
+      }
+      if (listing.location) {
+        locationCounts.set(listing.location, (locationCounts.get(listing.location) || 0) + 1);
+      }
+      if (listing.price) {
+        totalPrice += listing.price;
+        priceCount++;
+      }
+    });
+
+    const favoritePropertyTypes = Array.from(propertyTypeCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([type]) => type);
+
+    const favoriteLocations = Array.from(locationCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([location]) => location);
+
+    const averagePrice = priceCount > 0 ? totalPrice / priceCount : 0;
+    const averagePriceRange = {
+      min: Math.max(0, averagePrice * 0.8),
+      max: averagePrice * 1.2
+    };
+
+    // Collect hashtags from interacted listings
+    const allHashtags = interactedListings.flatMap(listing => listing.hashtags ?? []);
+    const hashtagCounts = new Map<string, number>();
+    allHashtags.forEach(tag => {
+      hashtagCounts.set(tag, (hashtagCounts.get(tag) || 0) + 1);
+    });
+
+    const favoriteHashtags = Array.from(hashtagCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([tag]) => tag);
+
+    return {
+      totalViews,
+      totalLikes,
+      totalSaves,
+      totalComments,
+      totalShares,
+      averageViewDuration,
+      averageScrollDepth,
+      favoritePropertyTypes,
+      averagePriceRange,
+      favoriteLocations,
+      favoriteHashtags,
+    };
+  }
+
+  // User Preferences
+  async getUserPreferences(userId: string): Promise<UserPreferences | undefined> {
+    const [preferences] = await db
+      .select()
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId))
+      .orderBy(desc(userPreferences.updatedAt));
+    return preferences || undefined;
+  }
+
+  async updateUserPreferences(userId: string, preferences: InsertUserPreferences): Promise<UserPreferences> {
+    // Check if preferences exist
+    const existing = await this.getUserPreferences(userId);
+    
+    if (existing) {
+      const [updated] = await db
+        .update(userPreferences)
+        .set({ ...preferences, updatedAt: new Date() })
+        .where(eq(userPreferences.userId, userId))
+        .returning();
+      return updated;
+    } else {
+      const [created] = await db
+        .insert(userPreferences)
+        .values({ userId, ...preferences })
+        .returning();
+      return created;
+    }
+  }
+
+  // Recommendations
+  async getRecommendations(userId: string, limit = 10): Promise<RecommendationWithListing[]> {
+    const userRecommendations = await db
+      .select()
+      .from(recommendations)
+      .leftJoin(listings, eq(recommendations.listingId, listings.id))
+      .leftJoin(users, eq(listings.userId, users.id))
+      .where(and(eq(recommendations.userId, userId), eq(recommendations.isShown, false)))
+      .orderBy(desc(recommendations.score))
+      .limit(limit);
+
+    return userRecommendations
+      .filter(row => row.listings && row.users)
+      .map(row => ({
+        ...row.recommendations,
+        listing: {
+          ...row.listings!,
+          user: row.users!,
+          isLiked: false, // Will be updated based on user
+          isSaved: false, // Will be updated based on user
+          recommendationScore: row.recommendations.score,
+          recommendationReason: row.recommendations.reason ?? undefined,
+        },
+      }));
+  }
+
+  async generateRecommendations(userId: string): Promise<Recommendation[]> {
+    // Get user's interaction summary and preferences
+    const interactionSummary = await this.getUserInteractionSummary(userId);
+    const userPrefs = await this.getUserPreferences(userId);
+
+    // Get all available listings
+    const allListings = await db.select().from(listings).where(eq(listings.isPublic, true));
+
+    // Clear old recommendations
+    await db.delete(recommendations).where(eq(recommendations.userId, userId));
+
+    const newRecommendations: Recommendation[] = [];
+
+    for (const listing of allListings) {
+      let score = 0;
+      let reason = 'Général';
+      let recommendationType = 'popular';
+
+      // Score based on property type preference
+      if (listing.propertyType && interactionSummary.favoritePropertyTypes.includes(listing.propertyType)) {
+        score += 30;
+        reason = `Correspond à vos préférences: ${listing.propertyType}`;
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on location preference
+      if (listing.location && interactionSummary.favoriteLocations.includes(listing.location)) {
+        score += 25;
+        reason = `Situé dans votre zone préférée: ${listing.location}`;
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on price range
+      if (listing.price && interactionSummary.averagePriceRange.min <= listing.price && 
+          listing.price <= interactionSummary.averagePriceRange.max) {
+        score += 20;
+        if (reason === 'Général') {
+          reason = 'Dans votre gamme de prix préférée';
+        }
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on hashtags
+      const commonHashtags = (listing.hashtags ?? []).filter(tag => interactionSummary.favoriteHashtags.includes(tag));
+      if (commonHashtags.length > 0) {
+        score += commonHashtags.length * 10;
+        if (reason === 'Général') {
+          reason = `Contient vos hashtags préférés: ${commonHashtags.join(', ')}`;
+        }
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on user preferences if available
+      if (userPrefs) {
+        if (userPrefs.propertyType === listing.propertyType) score += 15;
+        if (userPrefs.preferredBedrooms === listing.bedrooms) score += 10;
+        if (userPrefs.preferredBathrooms === listing.bathrooms) score += 10;
+        if (userPrefs.preferredLocation === listing.location) score += 15;
+        if (userPrefs.priceRangeMin && userPrefs.priceRangeMax && listing.price &&
+            userPrefs.priceRangeMin <= listing.price && listing.price <= userPrefs.priceRangeMax) {
+          score += 20;
+        }
+        if (userPrefs.preferredAreaMin && userPrefs.preferredAreaMax && listing.area &&
+            userPrefs.preferredAreaMin <= listing.area && listing.area <= userPrefs.preferredAreaMax) {
+          score += 15;
+        }
+      }
+
+      // Popular listings get base score
+      if (listing.likesCount && listing.likesCount > 50) {
+        score += Math.min(listing.likesCount / 10, 20);
+        if (reason === 'Général') {
+          reason = 'Très populaire dans la communauté';
+          recommendationType = 'popular';
+        }
+      }
+
+      // Trending listings (high recent engagement)
+      if (listing.viewsCount && listing.viewsCount > 100) {
+        score += Math.min(listing.viewsCount / 50, 15);
+        if (reason === 'Général') {
+          reason = 'Tendance actuellement';
+          recommendationType = 'trending';
+        }
+      }
+
+      // Only recommend if score is above threshold
+      if (score > 10) {
+        const [recommendation] = await db
+          .insert(recommendations)
+          .values({
+            userId,
+            listingId: listing.id,
+            score,
+            reason,
+            recommendationType,
+            isShown: false,
+          })
+          .returning();
+        
+        newRecommendations.push(recommendation);
+      }
+    }
+
+    return newRecommendations;
+  }
+
+  async markRecommendationAsShown(recommendationId: string): Promise<void> {
+    await db
+      .update(recommendations)
+      .set({ isShown: true })
+      .where(eq(recommendations.id, recommendationId));
+  }
 }
 
 export class MemStorage implements IStorage {
@@ -373,6 +668,9 @@ export class MemStorage implements IStorage {
   private userFavorites: Map<string, UserFavorite>;
   private conversations: Map<string, Conversation>;
   private messages: Map<string, Message>;
+  private userInteractions: Map<string, UserInteraction>;
+  private userPreferences: Map<string, UserPreferences>;
+  private recommendations: Map<string, Recommendation>;
 
   constructor() {
     this.users = new Map();
@@ -382,6 +680,9 @@ export class MemStorage implements IStorage {
     this.userFavorites = new Map();
     this.conversations = new Map();
     this.messages = new Map();
+    this.userInteractions = new Map();
+    this.userPreferences = new Map();
+    this.recommendations = new Map();
     this.seedData();
   }
 
@@ -755,6 +1056,302 @@ export class MemStorage implements IStorage {
     
     const sender = await this.getUser(senderId);
     return { ...message, sender: sender! };
+  }
+
+  // User Interactions & Tracking
+  async recordUserInteraction(userId: string, interaction: InsertUserInteraction): Promise<UserInteraction> {
+    const id = randomUUID();
+    const userInteraction: UserInteraction = {
+      id,
+      userId,
+      listingId: interaction.listingId,
+      interactionType: interaction.interactionType,
+      duration: interaction.duration || null,
+      scrollDepth: interaction.scrollDepth || null,
+      createdAt: new Date(),
+    };
+    this.userInteractions.set(id, userInteraction);
+    return userInteraction;
+  }
+
+  async getUserInteractionSummary(userId: string): Promise<UserInteractionSummary> {
+    const interactions = Array.from(this.userInteractions.values())
+      .filter(i => i.userId === userId);
+
+    // Calculate summary statistics
+    const totalViews = interactions.filter(i => i.interactionType === 'view').length;
+    const totalLikes = interactions.filter(i => i.interactionType === 'like').length;
+    const totalSaves = interactions.filter(i => i.interactionType === 'save').length;
+    const totalComments = interactions.filter(i => i.interactionType === 'comment').length;
+    const totalShares = interactions.filter(i => i.interactionType === 'share').length;
+
+    const viewInteractions = interactions.filter(i => i.interactionType === 'view' && i.duration);
+    const averageViewDuration = viewInteractions.length > 0 
+      ? viewInteractions.reduce((sum, i) => sum + (i.duration || 0), 0) / viewInteractions.length
+      : 0;
+
+    const scrollInteractions = interactions.filter(i => i.scrollDepth);
+    const averageScrollDepth = scrollInteractions.length > 0
+      ? scrollInteractions.reduce((sum, i) => sum + (i.scrollDepth || 0), 0) / scrollInteractions.length
+      : 0;
+
+    // Get listings the user interacted with to analyze preferences
+    const interactedListingIds: string[] = Array.from(new Set(interactions.map(i => i.listingId))).filter((id): id is string => !!id);
+    const interactedListings = interactedListingIds
+      .map(id => this.listings.get(id))
+      .filter(Boolean) as Listing[];
+
+    // Analyze preferences
+    const propertyTypeCounts = new Map<string, number>();
+    const locationCounts = new Map<string, number>();
+    let totalPrice = 0;
+    let priceCount = 0;
+
+    interactedListings.forEach(listing => {
+      if (listing.propertyType) {
+        propertyTypeCounts.set(listing.propertyType, (propertyTypeCounts.get(listing.propertyType) || 0) + 1);
+      }
+      if (listing.location) {
+        locationCounts.set(listing.location, (locationCounts.get(listing.location) || 0) + 1);
+      }
+      if (listing.price) {
+        totalPrice += listing.price;
+        priceCount++;
+      }
+    });
+
+    const favoritePropertyTypes = Array.from(propertyTypeCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([type]) => type);
+
+    const favoriteLocations = Array.from(locationCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([location]) => location);
+
+    const averagePrice = priceCount > 0 ? totalPrice / priceCount : 0;
+    const averagePriceRange = {
+      min: Math.max(0, averagePrice * 0.8),
+      max: averagePrice * 1.2
+    };
+
+    // Collect hashtags from interacted listings
+    const allHashtags = interactedListings.flatMap(listing => listing.hashtags ?? []);
+    const hashtagCounts = new Map<string, number>();
+    allHashtags.forEach(tag => {
+      hashtagCounts.set(tag, (hashtagCounts.get(tag) || 0) + 1);
+    });
+
+    const favoriteHashtags = Array.from(hashtagCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([tag]) => tag);
+
+    return {
+      totalViews,
+      totalLikes,
+      totalSaves,
+      totalComments,
+      totalShares,
+      averageViewDuration,
+      averageScrollDepth,
+      favoritePropertyTypes,
+      averagePriceRange,
+      favoriteLocations,
+      favoriteHashtags,
+    };
+  }
+
+  // User Preferences
+  async getUserPreferences(userId: string): Promise<UserPreferences | undefined> {
+    return Array.from(this.userPreferences.values())
+      .filter(pref => pref.userId === userId)
+      .sort((a, b) => (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0))[0];
+  }
+
+  async updateUserPreferences(userId: string, preferences: InsertUserPreferences): Promise<UserPreferences> {
+    // Check if preferences exist
+    const existing = await this.getUserPreferences(userId);
+    
+    if (existing) {
+      const updated: UserPreferences = {
+        ...existing,
+        ...preferences,
+        updatedAt: new Date(),
+      };
+      this.userPreferences.set(existing.id, updated);
+      return updated;
+    } else {
+      const id = randomUUID();
+      const created: UserPreferences = {
+        id,
+        userId,
+        propertyType: preferences.propertyType || null,
+        priceRangeMin: preferences.priceRangeMin || null,
+        priceRangeMax: preferences.priceRangeMax || null,
+        preferredBedrooms: preferences.preferredBedrooms || null,
+        preferredBathrooms: preferences.preferredBathrooms || null,
+        preferredLocation: preferences.preferredLocation || null,
+        preferredAreaMin: preferences.preferredAreaMin || null,
+        preferredAreaMax: preferences.preferredAreaMax || null,
+        hashtags: preferences.hashtags || [],
+        updatedAt: new Date(),
+        createdAt: new Date(),
+      };
+      this.userPreferences.set(id, created);
+      return created;
+    }
+  }
+
+  // Recommendations
+  async getRecommendations(userId: string, limit = 10): Promise<RecommendationWithListing[]> {
+    const userRecommendations = Array.from(this.recommendations.values())
+      .filter(rec => rec.userId === userId && !rec.isShown)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+
+    const result: RecommendationWithListing[] = [];
+
+    for (const rec of userRecommendations) {
+      const listing = this.listings.get(rec.listingId);
+      if (listing) {
+        const user = await this.getUser(listing.userId);
+        if (user) {
+          result.push({
+            ...rec,
+            listing: {
+              ...listing,
+              user,
+              isLiked: false, // Will be updated based on user
+              isSaved: false, // Will be updated based on user
+              recommendationScore: rec.score,
+              recommendationReason: rec.reason ?? undefined,
+            },
+          });
+        }
+      }
+    }
+
+    return result;
+  }
+
+  async generateRecommendations(userId: string): Promise<Recommendation[]> {
+    // Get user's interaction summary and preferences
+    const interactionSummary = await this.getUserInteractionSummary(userId);
+    const userPrefs = await this.getUserPreferences(userId);
+
+    // Get all available listings
+    const allListings = Array.from(this.listings.values()).filter(listing => listing.isPublic);
+
+    // Clear old recommendations
+    const existingRecs = Array.from(this.recommendations.entries())
+      .filter(([, rec]) => rec.userId === userId);
+    existingRecs.forEach(([id]) => this.recommendations.delete(id));
+
+    const newRecommendations: Recommendation[] = [];
+
+    for (const listing of allListings) {
+      let score = 0;
+      let reason = 'Général';
+      let recommendationType = 'popular';
+
+      // Score based on property type preference
+      if (listing.propertyType && interactionSummary.favoritePropertyTypes.includes(listing.propertyType)) {
+        score += 30;
+        reason = `Correspond à vos préférences: ${listing.propertyType}`;
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on location preference
+      if (listing.location && interactionSummary.favoriteLocations.includes(listing.location)) {
+        score += 25;
+        reason = `Situé dans votre zone préférée: ${listing.location}`;
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on price range
+      if (listing.price && interactionSummary.averagePriceRange.min <= listing.price && 
+          listing.price <= interactionSummary.averagePriceRange.max) {
+        score += 20;
+        if (reason === 'Général') {
+          reason = 'Dans votre gamme de prix préférée';
+        }
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on hashtags
+      const commonHashtags = (listing.hashtags ?? []).filter(tag => interactionSummary.favoriteHashtags.includes(tag));
+      if (commonHashtags.length > 0) {
+        score += commonHashtags.length * 10;
+        if (reason === 'Général') {
+          reason = `Contient vos hashtags préférés: ${commonHashtags.join(', ')}`;
+        }
+        recommendationType = 'similar_properties';
+      }
+
+      // Score based on user preferences if available
+      if (userPrefs) {
+        if (userPrefs.propertyType === listing.propertyType) score += 15;
+        if (userPrefs.preferredBedrooms === listing.bedrooms) score += 10;
+        if (userPrefs.preferredBathrooms === listing.bathrooms) score += 10;
+        if (userPrefs.preferredLocation === listing.location) score += 15;
+        if (userPrefs.priceRangeMin && userPrefs.priceRangeMax && listing.price &&
+            userPrefs.priceRangeMin <= listing.price && listing.price <= userPrefs.priceRangeMax) {
+          score += 20;
+        }
+        if (userPrefs.preferredAreaMin && userPrefs.preferredAreaMax && listing.area &&
+            userPrefs.preferredAreaMin <= listing.area && listing.area <= userPrefs.preferredAreaMax) {
+          score += 15;
+        }
+      }
+
+      // Popular listings get base score
+      if (listing.likesCount && listing.likesCount > 50) {
+        score += Math.min(listing.likesCount / 10, 20);
+        if (reason === 'Général') {
+          reason = 'Très populaire dans la communauté';
+          recommendationType = 'popular';
+        }
+      }
+
+      // Trending listings (high recent engagement)
+      if (listing.viewsCount && listing.viewsCount > 100) {
+        score += Math.min(listing.viewsCount / 50, 15);
+        if (reason === 'Général') {
+          reason = 'Tendance actuellement';
+          recommendationType = 'trending';
+        }
+      }
+
+      // Only recommend if score is above threshold
+      if (score > 10) {
+        const id = randomUUID();
+        const recommendation: Recommendation = {
+          id,
+          userId,
+          listingId: listing.id,
+          score,
+          reason,
+          recommendationType,
+          isShown: false,
+          createdAt: new Date(),
+        };
+        
+        this.recommendations.set(id, recommendation);
+        newRecommendations.push(recommendation);
+      }
+    }
+
+    return newRecommendations;
+  }
+
+  async markRecommendationAsShown(recommendationId: string): Promise<void> {
+    const rec = this.recommendations.get(recommendationId);
+    if (rec) {
+      rec.isShown = true;
+      this.recommendations.set(recommendationId, rec);
+    }
   }
 }
 
