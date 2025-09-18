@@ -1,0 +1,483 @@
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Feed - Auto-Pause Functionality</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+    tailwind.config = {
+        theme: {
+            extend: {
+                fontFamily: {
+                    'inter': ['Inter', 'sans-serif'],
+                },
+                colors: {
+                    'primary': '#000000',
+                    'secondary': '#1A1A1A',
+                    'accent': '#FF6B6B',
+                    'success': '#4ECDC4',
+                    'dark-bg': '#0F0F0F',
+                }
+            }
+        }
+    };
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+        }
+        
+        .video-container {
+            scroll-snap-align: start;
+        }
+        
+        .video-feed {
+            scroll-snap-type: y mandatory;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+        }
+        
+        .video-feed::-webkit-scrollbar {
+            display: none;
+        }
+        
+        .play-pause-overlay {
+            transition: opacity 0.3s ease-in-out;
+        }
+        
+        .video-controls {
+            background: linear-gradient(to top, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.4) 50%, transparent 100%);
+        }
+        
+        .engagement-button {
+            backdrop-filter: blur(10px);
+            background: rgba(255, 255, 255, 0.1);
+        }
+        
+        .visibility-indicator {
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        .like-animation {
+            animation: likeScale 0.3s ease-in-out;
+        }
+        
+        @keyframes likeScale {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.2); }
+            100% { transform: scale(1); }
+        }
+    </style>
+</head>
+<body class="bg-dark-bg text-white overflow-hidden">
+    <!-- @COMPONENT: AppHeader -->
+    <header class="fixed top-0 left-0 right-0 z-50 bg-gradient-to-b from-black/80 to-transparent p-4 md:p-6">
+        <div class="flex items-center justify-between max-w-sm mx-auto md:max-w-md">
+            <button class="text-white/80 hover:text-white transition-colors">
+                <i class="fas fa-arrow-left text-xl"></i>
+            </button>
+            <h1 class="text-lg font-semibold text-white">Video Feed</h1>
+            <button class="text-white/80 hover:text-white transition-colors">
+                <i class="fas fa-search text-xl"></i>
+            </button>
+        </div>
+    </header>
+    <!-- @END_COMPONENT: AppHeader -->
+
+    <!-- @COMPONENT: VideoFeedContainer -->
+    <main class="video-feed h-screen overflow-y-scroll">
+        
+        <!-- @COMPONENT: VideoItem [video1] -->
+        <article class="video-container relative h-screen w-full bg-secondary flex-shrink-0" data-video-id="1">
+            <!-- Video Background -->
+            <!-- A young woman dancing in a modern apartment with city lights in the background -->
+            <div class="absolute inset-0 bg-cover bg-center" 
+                 style="background-image: url('https://pixabay.com/get/gb459cbb2618e22bdd0d2c200874e0c38337add466eedbc728606e478f268b06da4c7fdeee882dab3543ece433b06d00c124266e3b0d9307ee9f4683432961e32_1280.jpg');">
+            </div>
+            
+            <!-- Video Play/Pause Overlay -->
+            <div class="play-pause-overlay absolute inset-0 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity" data-mock="true">
+                <button class="bg-black/50 rounded-full p-4 backdrop-blur-sm" data-event="click:togglePlayPause">
+                    <i class="fas fa-play text-white text-2xl ml-1"></i>
+                </button>
+            </div>
+            
+            <!-- Visibility Indicator (Debug Feature) -->
+            <div class="visibility-indicator absolute top-20 right-4 bg-success text-black text-xs px-2 py-1 rounded-full font-medium">
+                VISIBLE
+            </div>
+            
+            <!-- Video Controls Overlay -->
+            <div class="video-controls absolute bottom-0 left-0 right-0 p-6">
+                <div class="flex items-end justify-between">
+                    
+                    <!-- Left: User Info & Caption -->
+                    <div class="flex-1 pr-4">
+                        <!-- User Profile -->
+                        <div class="flex items-center mb-3">
+                            <!-- Profile picture of a young woman with short dark hair -->
+                            <img src="https://images.unsplash.com/photo-1438761681033-6461ffad8d80?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=80&h=80" 
+                                 alt="User profile picture" 
+                                 class="w-10 h-10 rounded-full border-2 border-white mr-3">
+                            <div>
+                                <h3 class="font-semibold text-white" data-bind="user.name">@sarah_dance</h3>
+                                <p class="text-white/80 text-sm" data-bind="user.location">New York</p>
+                            </div>
+                            <button class="ml-3 bg-accent text-white px-4 py-1 rounded-full text-sm font-medium">
+                                Follow
+                            </button>
+                        </div>
+                        
+                        <!-- Caption -->
+                        <p class="text-white text-sm mb-2" data-bind="video.caption" data-mock="true">
+                            Dancing to my favorite song! 💃 #dance #vibes #nyc
+                        </p>
+                        
+                        <!-- Hashtags -->
+                        <div class="flex flex-wrap gap-2">
+                            <span class="text-accent text-sm" data-mock="true">#apartment</span>
+                            <span class="text-accent text-sm" data-mock="true">#rental</span>
+                            <span class="text-accent text-sm" data-mock="true">#brooklyn</span>
+                        </div>
+                    </div>
+                    
+                    <!-- Right: Engagement Buttons -->
+                    <div class="flex flex-col items-center space-y-6">
+                        <!-- Like Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:toggleLike">
+                            <i class="fas fa-heart text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium" data-bind="video.likes">127</p>
+                        </button>
+                        
+                        <!-- Comment Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:openComments">
+                            <i class="fas fa-comment text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium" data-bind="video.comments">43</p>
+                        </button>
+                        
+                        <!-- Share Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:shareVideo">
+                            <i class="fas fa-share text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium">Share</p>
+                        </button>
+                        
+                        <!-- Save Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:saveVideo">
+                            <i class="fas fa-bookmark text-white text-2xl mb-1"></i>
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Progress Bar -->
+                <div class="mt-4">
+                    <div class="w-full bg-white/20 rounded-full h-1">
+                        <div class="bg-white h-1 rounded-full transition-all duration-100" style="width: 35%" data-bind="video.progress"></div>
+                    </div>
+                </div>
+            </div>
+        </article>
+        <!-- @END_COMPONENT: VideoItem -->
+        
+        <!-- @COMPONENT: VideoItem [video2] -->
+        <article class="video-container relative h-screen w-full bg-secondary flex-shrink-0" data-video-id="2">
+            <!-- Video Background -->
+            <!-- A modern luxury apartment kitchen with marble countertops and city view -->
+            <div class="absolute inset-0 bg-cover bg-center" 
+                 style="background-image: url('https://images.unsplash.com/photo-1556909114-f6e7ad7d3136?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=400&h=800');">
+            </div>
+            
+            <!-- Video Play/Pause Overlay -->
+            <div class="play-pause-overlay absolute inset-0 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity" data-mock="true">
+                <button class="bg-black/50 rounded-full p-4 backdrop-blur-sm" data-event="click:togglePlayPause">
+                    <i class="fas fa-pause text-white text-2xl"></i>
+                </button>
+            </div>
+            
+            <!-- Visibility Indicator (Debug Feature) -->
+            <div class="absolute top-20 right-4 bg-red-500 text-white text-xs px-2 py-1 rounded-full font-medium">
+                PAUSED
+            </div>
+            
+            <!-- Video Controls Overlay -->
+            <div class="video-controls absolute bottom-0 left-0 right-0 p-6">
+                <div class="flex items-end justify-between">
+                    
+                    <!-- Left: User Info & Caption -->
+                    <div class="flex-1 pr-4">
+                        <!-- User Profile -->
+                        <div class="flex items-center mb-3">
+                            <!-- Profile picture of a professional real estate agent -->
+                            <img src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=80&h=80" 
+                                 alt="User profile picture" 
+                                 class="w-10 h-10 rounded-full border-2 border-white mr-3">
+                            <div>
+                                <h3 class="font-semibold text-white" data-bind="user.name">@luxury_living</h3>
+                                <p class="text-white/80 text-sm" data-bind="user.location">Manhattan</p>
+                            </div>
+                            <button class="ml-3 bg-white/20 text-white px-4 py-1 rounded-full text-sm font-medium">
+                                Following
+                            </button>
+                        </div>
+                        
+                        <!-- Caption -->
+                        <p class="text-white text-sm mb-2" data-bind="video.caption" data-mock="true">
+                            Stunning 2BR apartment in Midtown! Available now 🏙️✨
+                        </p>
+                        
+                        <!-- Hashtags -->
+                        <div class="flex flex-wrap gap-2">
+                            <span class="text-accent text-sm" data-mock="true">#luxury</span>
+                            <span class="text-accent text-sm" data-mock="true">#manhattan</span>
+                            <span class="text-accent text-sm" data-mock="true">#available</span>
+                        </div>
+                    </div>
+                    
+                    <!-- Right: Engagement Buttons -->
+                    <div class="flex flex-col items-center space-y-6">
+                        <!-- Like Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:toggleLike">
+                            <i class="fas fa-heart text-accent text-2xl mb-1 like-animation"></i>
+                            <p class="text-white text-xs font-medium" data-bind="video.likes">892</p>
+                        </button>
+                        
+                        <!-- Comment Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:openComments">
+                            <i class="fas fa-comment text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium" data-bind="video.comments">156</p>
+                        </button>
+                        
+                        <!-- Share Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:shareVideo">
+                            <i class="fas fa-share text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium">Share</p>
+                        </button>
+                        
+                        <!-- Save Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:saveVideo">
+                            <i class="fas fa-bookmark text-success text-2xl mb-1"></i>
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Progress Bar -->
+                <div class="mt-4">
+                    <div class="w-full bg-white/20 rounded-full h-1">
+                        <div class="bg-white h-1 rounded-full transition-all duration-100" style="width: 0%" data-bind="video.progress"></div>
+                    </div>
+                </div>
+            </div>
+        </article>
+        <!-- @END_COMPONENT: VideoItem -->
+        
+        <!-- @COMPONENT: VideoItem [video3] -->
+        <article class="video-container relative h-screen w-full bg-secondary flex-shrink-0" data-video-id="3">
+            <!-- Video Background -->
+            <!-- A cozy living room with warm lighting and modern furniture -->
+            <div class="absolute inset-0 bg-cover bg-center" 
+                 style="background-image: url('https://images.unsplash.com/photo-1586023492125-27b2c045efd7?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=400&h=800');">
+            </div>
+            
+            <!-- Video Play/Pause Overlay -->
+            <div class="play-pause-overlay absolute inset-0 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity" data-mock="true">
+                <button class="bg-black/50 rounded-full p-4 backdrop-blur-sm" data-event="click:togglePlayPause">
+                    <i class="fas fa-play text-white text-2xl ml-1"></i>
+                </button>
+            </div>
+            
+            <!-- Visibility Indicator (Debug Feature) -->
+            <div class="absolute top-20 right-4 bg-yellow-500 text-black text-xs px-2 py-1 rounded-full font-medium">
+                LOADING
+            </div>
+            
+            <!-- Video Controls Overlay -->
+            <div class="video-controls absolute bottom-0 left-0 right-0 p-6">
+                <div class="flex items-end justify-between">
+                    
+                    <!-- Left: User Info & Caption -->
+                    <div class="flex-1 pr-4">
+                        <!-- User Profile -->
+                        <div class="flex items-center mb-3">
+                            <!-- Profile picture of a young couple smiling -->
+                            <img src="https://images.unsplash.com/photo-1543610892-0b1f7e6d8ac1?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=80&h=80" 
+                                 alt="User profile picture" 
+                                 class="w-10 h-10 rounded-full border-2 border-white mr-3">
+                            <div>
+                                <h3 class="font-semibold text-white" data-bind="user.name">@cozy_homes</h3>
+                                <p class="text-white/80 text-sm" data-bind="user.location">Brooklyn</p>
+                            </div>
+                            <button class="ml-3 bg-accent text-white px-4 py-1 rounded-full text-sm font-medium">
+                                Follow
+                            </button>
+                        </div>
+                        
+                        <!-- Caption -->
+                        <p class="text-white text-sm mb-2" data-bind="video.caption" data-mock="true">
+                            Perfect for couples! Cozy 1BR with all amenities 🏠💕
+                        </p>
+                        
+                        <!-- Hashtags -->
+                        <div class="flex flex-wrap gap-2">
+                            <span class="text-accent text-sm" data-mock="true">#cozy</span>
+                            <span class="text-accent text-sm" data-mock="true">#couples</span>
+                            <span class="text-accent text-sm" data-mock="true">#brooklyn</span>
+                        </div>
+                    </div>
+                    
+                    <!-- Right: Engagement Buttons -->
+                    <div class="flex flex-col items-center space-y-6">
+                        <!-- Like Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:toggleLike">
+                            <i class="fas fa-heart text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium" data-bind="video.likes">234</p>
+                        </button>
+                        
+                        <!-- Comment Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:openComments">
+                            <i class="fas fa-comment text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium" data-bind="video.comments">67</p>
+                        </button>
+                        
+                        <!-- Share Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:shareVideo">
+                            <i class="fas fa-share text-white text-2xl mb-1"></i>
+                            <p class="text-white text-xs font-medium">Share</p>
+                        </button>
+                        
+                        <!-- Save Button -->
+                        <button class="engagement-button rounded-full p-3 text-center" data-event="click:saveVideo">
+                            <i class="fas fa-bookmark text-white text-2xl mb-1"></i>
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Progress Bar -->
+                <div class="mt-4">
+                    <div class="w-full bg-white/20 rounded-full h-1">
+                        <div class="bg-white h-1 rounded-full transition-all duration-100" style="width: 78%" data-bind="video.progress"></div>
+                    </div>
+                </div>
+            </div>
+        </article>
+        <!-- @END_COMPONENT: VideoItem -->
+        
+    </main>
+    <!-- @END_COMPONENT: VideoFeedContainer -->
+
+    <!-- @COMPONENT: BottomNavigation -->
+    <nav class="fixed bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 to-transparent p-4 z-40">
+        <div class="flex items-center justify-center space-x-8 max-w-sm mx-auto">
+            <button class="text-white/60 hover:text-white transition-colors">
+                <i class="fas fa-home text-2xl"></i>
+            </button>
+            <button class="text-white/60 hover:text-white transition-colors">
+                <i class="fas fa-search text-2xl"></i>
+            </button>
+            <button class="text-white transition-colors">
+                <i class="fas fa-play text-2xl"></i>
+            </button>
+            <button class="text-white/60 hover:text-white transition-colors">
+                <i class="fas fa-heart text-2xl"></i>
+            </button>
+            <button class="text-white/60 hover:text-white transition-colors">
+                <i class="fas fa-user text-2xl"></i>
+            </button>
+        </div>
+    </nav>
+    <!-- @END_COMPONENT: BottomNavigation -->
+
+    <!-- @COMPONENT: DebugPanel -->
+    <div class="fixed top-4 left-4 bg-black/80 backdrop-blur-sm rounded-lg p-3 text-xs font-mono z-50 max-w-xs">
+        <h4 class="text-success font-semibold mb-2">Debug: Auto-Pause System</h4>
+        <div class="space-y-1">
+            <div class="flex justify-between">
+                <span class="text-white/70">Current Video:</span>
+                <span class="text-white" id="current-video">Video 1</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-white/70">Intersection:</span>
+                <span class="text-success" id="intersection-status">Active</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-white/70">Auto-Resume:</span>
+                <span class="text-accent" id="auto-resume">Enabled</span>
+            </div>
+            <div class="flex justify-between">
+                <span class="text-white/70">Scroll Speed:</span>
+                <span class="text-white" id="scroll-speed">Normal</span>
+            </div>
+        </div>
+    </div>
+    <!-- @END_COMPONENT: DebugPanel -->
+
+    <script>
+        // TODO: Implement Intersection Observer API for video visibility detection
+        // TODO: Integrate with MediaPlaybackContext for centralized state management
+        // TODO: Implement auto-pause/resume functionality based on viewport visibility
+        
+        (function() {
+            // Mock implementation for demonstration
+            const videos = document.querySelectorAll('.video-container');
+            const currentVideoDisplay = document.getElementById('current-video');
+            const intersectionStatus = document.getElementById('intersection-status');
+            
+            let currentVideoIndex = 0;
+            
+            // Simulate scroll tracking
+            const videoFeed = document.querySelector('.video-feed');
+            
+            videoFeed.addEventListener('scroll', function() {
+                const scrollTop = videoFeed.scrollTop;
+                const videoHeight = window.innerHeight;
+                const newVideoIndex = Math.round(scrollTop / videoHeight);
+                
+                if (newVideoIndex !== currentVideoIndex) {
+                    currentVideoIndex = newVideoIndex;
+                    currentVideoDisplay.textContent = `Video ${newVideoIndex + 1}`;
+                    
+                    // Update visibility indicators
+                    videos.forEach((video, index) => {
+                        const indicator = video.querySelector('.visibility-indicator');
+                        if (index === newVideoIndex) {
+                            indicator.textContent = 'PLAYING';
+                            indicator.className = 'visibility-indicator absolute top-20 right-4 bg-success text-black text-xs px-2 py-1 rounded-full font-medium';
+                        } else {
+                            indicator.textContent = 'PAUSED';
+                            indicator.className = 'absolute top-20 right-4 bg-red-500 text-white text-xs px-2 py-1 rounded-full font-medium';
+                        }
+                    });
+                }
+            });
+            
+            // Simulate engagement interactions
+            document.addEventListener('click', function(e) {
+                if (e.target.closest('[data-event="click:toggleLike"]')) {
+                    const heartIcon = e.target.closest('button').querySelector('i');
+                    heartIcon.classList.toggle('text-accent');
+                    heartIcon.classList.add('like-animation');
+                    setTimeout(() => heartIcon.classList.remove('like-animation'), 300);
+                }
+                
+                if (e.target.closest('[data-event="click:saveVideo"]')) {
+                    const bookmarkIcon = e.target.closest('button').querySelector('i');
+                    bookmarkIcon.classList.toggle('text-success');
+                }
+            });
+            
+            // Initialize first video as playing
+            if (videos.length > 0) {
+                const firstIndicator = videos[0].querySelector('.visibility-indicator');
+                firstIndicator.textContent = 'PLAYING';
+                firstIndicator.className = 'visibility-indicator absolute top-20 right-4 bg-success text-black text-xs px-2 py-1 rounded-full font-medium';
+            }
+        })();
+    </script>
+</body>
+</html>
